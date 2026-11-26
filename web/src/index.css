@@ -47,6 +47,11 @@ html.light {
   --shadow-pop: 0 1px 0 rgb(255 255 255 / 0.7) inset, 0 24px 48px -20px rgb(30 52 72 / 0.35);
   --page-bg: linear-gradient(180deg, #9fb1ba 0%, #bccbcf 14%, #dbe6e4 36%, #e8efed 62%, #eef3f1 100%);
   --hatch: 30 52 72;
+  --snackbar-bg: 244 248 247 / 0.84;
+  --snackbar-solid: 244 248 247;
+  --snackbar-border: 255 255 255 / 0.72;
+  --snackbar-shadow: 0 1px 0 rgb(255 255 255 / 0.8) inset, 0 24px 48px -20px rgb(30 52 72 / 0.35);
+  --snackbar-blur: 22px;
 }
 
 html.dark {
@@ -85,6 +90,11 @@ html.dark {
   --shadow-pop: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 28px 56px -20px rgb(0 0 0 / 0.75);
   --page-bg: linear-gradient(180deg, #2b3d46 0%, #1c2c33 18%, #121d23 45%, #0d161b 100%);
   --hatch: 214 232 228;
+  --snackbar-bg: 21 33 39 / 0.84;
+  --snackbar-solid: 21 33 39;
+  --snackbar-border: 255 255 255 / 0.1;
+  --snackbar-shadow: 0 1px 0 rgb(255 255 255 / 0.07) inset, 0 28px 56px -18px rgb(0 0 0 / 0.8);
+  --snackbar-blur: 26px;
 }
 
 html,
@@ -356,6 +366,25 @@ html:not(.dark) .text-violet-300 {
   .figure {
     @apply font-light tabular-nums tracking-tight text-slate-100;
   }
+
+  /* Systemwide notification surface: black pearl in dark, light pearl in light.
+     Both float on a blurred, subtly saturated glass with a hairline rim. */
+  .snackbar-panel {
+    @apply relative overflow-hidden rounded-2xl border;
+    background-color: rgb(var(--snackbar-bg));
+    border-color: rgb(var(--snackbar-border));
+    box-shadow: var(--snackbar-shadow);
+    -webkit-backdrop-filter: blur(var(--snackbar-blur)) saturate(1.35);
+    backdrop-filter: blur(var(--snackbar-blur)) saturate(1.35);
+    transform-origin: bottom right;
+    will-change: transform, opacity;
+  }
+
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .snackbar-panel {
+      background-color: rgb(var(--snackbar-solid));
+    }
+  }
 }
 
 @keyframes tooltip-in {
@@ -373,12 +402,63 @@ html:not(.dark) .text-violet-300 {
   animation: tooltip-in 0.12s ease-out;
 }
 
-@keyframes snackbar-progress {
+/* Toasts rise from below the viewport edge and retreat downward when dismissed. */
+@keyframes snackbar-in {
   from {
-    width: 100%;
+    opacity: 0;
+    transform: translate3d(0, calc(100% + 1.5rem), 0) scale(0.98);
   }
   to {
-    width: 0%;
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes snackbar-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, calc(100% + 1.5rem), 0) scale(0.98);
+  }
+}
+
+.snackbar-enter {
+  animation: snackbar-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.snackbar-leave {
+  animation: snackbar-out 220ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+@keyframes snackbar-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes snackbar-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snackbar-enter {
+    animation: snackbar-fade-in 180ms ease both;
+  }
+
+  .snackbar-leave {
+    animation: snackbar-fade-out 160ms ease both;
   }
 }
 

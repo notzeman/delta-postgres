@@ -24,6 +24,7 @@ interface SnackbarItem {
   message: React.ReactNode;
   text: string;
   duration: number;
+  leaving?: boolean;
 }
 
 interface SnackbarApi {
@@ -37,33 +38,31 @@ interface SnackbarApi {
 
 const SnackbarContext = createContext<SnackbarApi | null>(null);
 
+const EXIT_MS = 240;
+
 const TONE = {
   success: {
     icon: CheckCircle2,
-    panel: "border-emerald-500/30 bg-emerald-500/10",
     iconClass: "text-emerald-400",
-    bar: "bg-emerald-400",
+    chip: "bg-emerald-500/10 ring-emerald-500/20",
     role: "status" as const,
   },
   error: {
     icon: XCircle,
-    panel: "border-rose-500/30 bg-rose-500/10",
     iconClass: "text-rose-400",
-    bar: "bg-rose-400",
+    chip: "bg-rose-500/10 ring-rose-500/20",
     role: "alert" as const,
   },
   warning: {
     icon: AlertTriangle,
-    panel: "border-amber-500/30 bg-amber-500/10",
     iconClass: "text-amber-400",
-    bar: "bg-amber-400",
+    chip: "bg-amber-500/10 ring-amber-500/20",
     role: "alert" as const,
   },
   info: {
     icon: Info,
-    panel: "border-sky-500/30 bg-sky-500/10",
     iconClass: "text-sky-400",
-    bar: "bg-sky-400",
+    chip: "bg-sky-500/10 ring-sky-500/20",
     role: "status" as const,
   },
 };
@@ -87,18 +86,25 @@ function SnackbarCard({
   closeRef.current = onClose;
 
   useEffect(() => {
+    if (item.leaving) return;
     const timer = window.setTimeout(() => closeRef.current(), item.duration);
     return () => window.clearTimeout(timer);
-  }, [item.duration, item.id]);
+  }, [item.duration, item.id, item.leaving]);
 
   return (
     <div
       role={tone.role}
-      className={`pointer-events-auto relative w-full overflow-hidden rounded-2xl border p-4 shadow-pop backdrop-blur-2xl [background-color:rgb(var(--glass-strong))] ${tone.panel}`}
+      className={`snackbar-panel pointer-events-auto w-full ${
+        item.leaving ? "snackbar-leave" : "snackbar-enter"
+      }`}
     >
-      <div className="flex items-start gap-3">
-        <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${tone.iconClass}`} />
-        <div className="max-h-48 min-w-0 flex-1 overflow-y-auto pr-6 text-[13px] leading-relaxed text-slate-200">
+      <div className="flex items-start gap-3 p-4">
+        <span
+          className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full ring-1 ${tone.chip}`}
+        >
+          <Icon className={`h-[18px] w-[18px] ${tone.iconClass}`} />
+        </span>
+        <div className="max-h-48 min-w-0 flex-1 overflow-y-auto pr-6 text-[13px] leading-relaxed text-slate-100">
           {item.message}
         </div>
         <button
@@ -109,14 +115,6 @@ function SnackbarCard({
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
-      <div className="absolute inset-x-0 bottom-0 h-0.5 bg-white/5">
-        <div
-          className={`h-full ${tone.bar}`}
-          style={{
-            animation: `snackbar-progress ${item.duration}ms linear forwards`,
-          }}
-        />
-      </div>
     </div>
   );
 }
@@ -125,9 +123,21 @@ export function SnackbarProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<SnackbarItem[]>([]);
   const nextId = useRef(1);
 
-  const dismiss = useCallback((id: number) => {
+  const remove = useCallback((id: number) => {
     setItems((current) => current.filter((item) => item.id !== id));
   }, []);
+
+  const dismiss = useCallback(
+    (id: number) => {
+      setItems((current) =>
+        current.map((item) =>
+          item.id === id ? { ...item, leaving: true } : item,
+        ),
+      );
+      window.setTimeout(() => remove(id), EXIT_MS);
+    },
+    [remove],
+  );
 
   const show = useCallback(
     (tone: Tone, message: React.ReactNode, duration?: number) => {
@@ -136,7 +146,10 @@ export function SnackbarProvider({ children }: { children: React.ReactNode }) {
       const timeout =
         duration ?? (tone === "error" || tone === "warning" ? 8000 : 5000);
       setItems((current) => {
-        if (text && current.some((item) => item.tone === tone && item.text === text)) {
+        if (
+          text &&
+          current.some((item) => item.tone === tone && item.text === text)
+        ) {
           return current;
         }
         return [
@@ -166,7 +179,7 @@ export function SnackbarProvider({ children }: { children: React.ReactNode }) {
       {children}
       {createPortal(
         <div
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-[200] flex flex-col items-end gap-2 p-4 sm:inset-x-auto sm:bottom-4 sm:right-4"
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-[200] flex flex-col items-end gap-2 p-4 sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[400px]"
           aria-label="Notifications"
         >
           {items.map((item) => (
