@@ -180,7 +180,37 @@ All transfers are per project and use PostgreSQL custom-format `.dump` files.
 
 A Borg archive is one backup run: it contains `globals.sql`, `manifest.json`, and one `databases/<name>.dump` per selected database. Projects that back up a single database therefore have exactly one `.dump` per archive. If the project's **Databases** setting lists multiple databases, the archive contains one `.dump` per database.
 
+#### Command-line scripts
+
+Two scripts in the project root work on local Docker PostgreSQL containers. They're meant for local use, so **they never ask for confirmation**: an existing target database is replaced or wiped straight away. Run either one with no arguments to pick from numbered menus, or pass the choices directly.
+
+```bash
+# Pick a dump (.dump with any compression, .sql or .sql.gz from this folder), a container
+# and a target database (defaults to the name stored in the dump)
+./pg_restore.sh
+./pg_restore.sh orders.dump orders_restored          # skip the dump/database menus
+./pg_restore.sh -c orders-db -j 4 orders.dump orders # parallel restore into a given container
+
+# Drop and recreate a database empty, keeping its owner
+./reset_database.sh
+./reset_database.sh -c orders-db orders_restored
+```
+
+A menu is skipped when there's only one choice. If the target is DeltaPostgres's own database (the `dashboard-db` service), both scripts stop the dashboard first and start it again afterwards. After a wipe, run `docker compose exec dashboard npm run create-admin`. Borg repositories in `./backups` are not touched.
+
+The target server must run the same or a newer PostgreSQL major version than the one that made the dump, and `lz4`/`zstd`-compressed dumps need PostgreSQL 16+.
+
 Imported archives keep their original timestamps and are subject to retention. If an imported archive falls on the same day as an existing one, the next `borg prune` may remove one of them.
+
+### Users and roles
+
+`npm run create-admin` creates an **Administrator**. Administrators manage everyone else from **Users & roles** in the sidebar (or click your name, then the **Users** / **Roles** tabs).
+
+- Every user has exactly one role. A role is a set of granular permissions, such as *View projects*, *Back up now*, *Take current snapshot*, *Restore snapshots*, *Delete snapshots*, *Manage servers* or *Change settings*. Sensitive ones are flagged in the role editor, and dependencies (for example *View projects*) are added automatically.
+- Built-in roles: **Administrator** (always has every permission and can't be edited), **Operator** (day-to-day backups, with no delete, restore, settings or access management), and **Viewer** (read-only). A sample **Snapshot only** role can see projects and use **Take current snapshot**, nothing else. Create your own, or duplicate one as a starting point.
+- Every API endpoint is checked on the server. Hidden buttons are a convenience, not the protection. Role changes apply immediately. Deactivating a user, resetting their password, or a user changing their own password signs that user out everywhere.
+- Someone with *Manage users & roles* who isn't an Administrator can only grant permissions they hold themselves. Nobody can change their own role, deactivate or delete themselves, or remove the last active Administrator.
+- Everyone can change their display name and password on the **My profile** tab.
 
 ## Configuration
 
@@ -253,7 +283,8 @@ backups/
 - Restrict which hostnames can reach the dashboard with `ALLOWED_HOSTS`. It accepts a comma-separated list of IPs and domains, matching Django semantics. Remove an IP or domain here to block requests that use it in the `Host` header. An empty value (or `*`) disables the check.
 - The port is published on all interfaces by default so a reverse proxy or direct IP access can work. Use `ALLOWED_HOSTS` to gate access, and restrict the port in your cloud firewall or security group as well, since Docker port publishing bypasses `ufw`.
 - Plain `http` Docker API access is unauthenticated. Prefer mutual TLS, or keep the API on a private network or WireGuard tunnel.
-- Admin passwords are bcrypt-hashed in the metadata database. Sessions use an httpOnly JWT cookie, and logins are rate limited and audit logged.
+- Passwords are bcrypt-hashed in the metadata database. Sessions use an httpOnly JWT cookie that is re-validated against the user's current status and role on every request. Logins are rate limited, and logins plus user and role changes are audit logged.
+- Access is role-based (see [Users and roles](#users-and-roles)). Every API route must declare its required permission, and the server refuses to start if one doesn't.
 
 ## Limits
 

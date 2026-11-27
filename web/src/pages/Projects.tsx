@@ -15,6 +15,7 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
+import { useCan } from "../auth";
 import { api, formatBytes, fmtDate, timeAgo } from "../api";
 import type {
   DiscoveredProject,
@@ -142,6 +143,7 @@ function ProjectCard({
   togglePending: boolean;
 }) {
   const navigate = useNavigate();
+  const can = useCan();
   const openProject = () => navigate(`/projects/${project.id}`);
 
   return (
@@ -228,6 +230,7 @@ function ProjectCard({
       <div className="mt-auto flex items-center justify-between gap-2 pt-4">
         {/* Icon-only until the card is hovered or focused; the label then slides open.
             Touch screens (no hover) always show it. */}
+        {can("backups.run") ? (
         <button
           type="button"
           onClick={(event) => {
@@ -249,7 +252,11 @@ function ProjectCard({
             </span>
           </span>
         </button>
+        ) : (
+          <span />
+        )}
         <div className="flex items-center gap-1.5">
+          {can("projects.edit") ? (
           <Tooltip content={project.enabled ? "Disable backups" : "Enable backups"}>
             <button
               type="button"
@@ -272,6 +279,8 @@ function ProjectCard({
               )}
             </button>
           </Tooltip>
+          ) : null}
+          {can("projects.delete") ? (
           <Tooltip content="Move project to Ignored">
             <button
               type="button"
@@ -285,6 +294,7 @@ function ProjectCard({
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           </Tooltip>
+          ) : null}
         </div>
       </div>
     </Card>
@@ -293,6 +303,7 @@ function ProjectCard({
 
 export default function Projects() {
   const queryClient = useQueryClient();
+  const can = useCan();
   const [serverFilter, setServerFilter] = useState("all");
   // Remember the last tab (Managed, Disabled, Detected, Ignored) across visits.
   const [tab, setTabState] = useState<string>(() => {
@@ -496,9 +507,11 @@ export default function Projects() {
           >
             <RefreshCw className="h-4 w-4" /> Rescan
           </Button>
-          <Button variant="primary" onClick={() => openAdd()}>
-            <Plus className="h-4 w-4" /> Add project
-          </Button>
+          {can("projects.create") ? (
+            <Button variant="primary" onClick={() => openAdd()}>
+              <Plus className="h-4 w-4" /> Add project
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -614,9 +627,11 @@ export default function Projects() {
                     : "Auto-add is disabled. Use Add project to onboard a detected project manually."
                 }
                 action={
-                  <Button variant="primary" onClick={() => openAdd()}>
-                    <Plus className="h-4 w-4" /> Add manually
-                  </Button>
+                  can("projects.create") ? (
+                    <Button variant="primary" onClick={() => openAdd()}>
+                      <Plus className="h-4 w-4" /> Add manually
+                    </Button>
+                  ) : undefined
                 }
               />
             </Card>
@@ -648,23 +663,27 @@ export default function Projects() {
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <span className="text-xs text-slate-500">{formatBytes(project.sizeBytes)}</span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        ignoreMutation.mutate({
-                          serverId: project.serverId,
-                          composeProject: discoveryIgnoreKey(project),
-                          ignore: true,
-                        })
-                      }
-                      title="Ignore this project"
-                    >
-                      <EyeOff className="h-3.5 w-3.5" /> Ignore
-                    </Button>
-                    <Button size="sm" variant="primary" onClick={() => openAdd(project)}>
-                      <Plus className="h-3.5 w-3.5" /> Add
-                    </Button>
+                    {can("projects.edit") ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          ignoreMutation.mutate({
+                            serverId: project.serverId,
+                            composeProject: discoveryIgnoreKey(project),
+                            ignore: true,
+                          })
+                        }
+                        title="Ignore this project"
+                      >
+                        <EyeOff className="h-3.5 w-3.5" /> Ignore
+                      </Button>
+                    ) : null}
+                    {can("projects.create") ? (
+                      <Button size="sm" variant="primary" onClick={() => openAdd(project)}>
+                        <Plus className="h-3.5 w-3.5" /> Add
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
               </Card>
@@ -733,16 +752,18 @@ export default function Projects() {
                       >
                         Open
                       </Link>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() => restoreProject.mutate(project.id)}
-                        loading={
-                          restoreProject.isPending && restoreProject.variables === project.id
-                        }
-                      >
-                        <Undo2 className="h-3.5 w-3.5" /> Restore
-                      </Button>
+                      {can("projects.edit") ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => restoreProject.mutate(project.id)}
+                          loading={
+                            restoreProject.isPending && restoreProject.variables === project.id
+                          }
+                        >
+                          <Undo2 className="h-3.5 w-3.5" /> Restore
+                        </Button>
+                      ) : null}
                     </div>
                   </div>
                 </Card>
@@ -771,22 +792,26 @@ export default function Projects() {
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() =>
-                          ignoreMutation.mutate({
-                            serverId: project.serverId,
-                            composeProject: discoveryIgnoreKey(project),
-                            ignore: false,
-                          })
-                        }
-                      >
-                        <Undo2 className="h-3.5 w-3.5" /> Unignore
-                      </Button>
-                      <Button size="sm" variant="primary" onClick={() => openAdd(project)}>
-                        <Plus className="h-3.5 w-3.5" /> Add
-                      </Button>
+                      {can("projects.edit") ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            ignoreMutation.mutate({
+                              serverId: project.serverId,
+                              composeProject: discoveryIgnoreKey(project),
+                              ignore: false,
+                            })
+                          }
+                        >
+                          <Undo2 className="h-3.5 w-3.5" /> Unignore
+                        </Button>
+                      ) : null}
+                      {can("projects.create") ? (
+                        <Button size="sm" variant="primary" onClick={() => openAdd(project)}>
+                          <Plus className="h-3.5 w-3.5" /> Add
+                        </Button>
+                      ) : null}
                     </div>
                   </div>
                 </Card>

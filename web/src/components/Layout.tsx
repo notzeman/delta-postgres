@@ -10,23 +10,25 @@ import {
   Server,
   Settings as SettingsIcon,
   Sun,
+  Users,
   X,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api, formatBytes } from "../api";
-import type { Health } from "../types";
-import type { Username } from "../App";
+import type { Health, Permission, SessionUser } from "../types";
+import { useCan } from "../auth";
 import { cn } from "./ui";
 import Tooltip from "./Tooltip";
 import DeltaMark from "./DeltaMark";
 import { withViewTransition } from "./viewTransition";
 import { useSlidingIndicator } from "./useSlidingIndicator";
 
-const NAV = [
-  { to: "/", label: "Overview", icon: LayoutDashboard },
-  { to: "/projects", label: "Projects", icon: Database },
-  { to: "/servers", label: "Servers", icon: Server },
-  { to: "/activity", label: "Activity", icon: Activity },
+const NAV: Array<{ to: string; label: string; icon: React.ElementType; permission: Permission }> = [
+  { to: "/", label: "Overview", icon: LayoutDashboard, permission: "overview.view" },
+  { to: "/projects", label: "Projects", icon: Database, permission: "projects.view" },
+  { to: "/servers", label: "Servers", icon: Server, permission: "servers.view" },
+  { to: "/activity", label: "Activity", icon: Activity, permission: "jobs.view" },
+  { to: "/profile?tab=users", label: "Users & roles", icon: Users, permission: "users.manage" },
 ];
 
 function NavItem({
@@ -69,6 +71,7 @@ function useTitle(): string {
   if (location.pathname.startsWith("/servers")) return "Servers";
   if (location.pathname.startsWith("/activity")) return "Activity";
   if (location.pathname.startsWith("/settings")) return "Settings";
+  if (location.pathname.startsWith("/profile")) return "Profile";
   return "Overview";
 }
 
@@ -124,9 +127,10 @@ export default function Layout({
   user,
   children,
 }: {
-  user: Username;
+  user: SessionUser;
   children: React.ReactNode;
 }) {
+  const can = useCan();
   const [open, setOpen] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">(() =>
     typeof document !== "undefined" && document.documentElement.classList.contains("dark")
@@ -225,7 +229,7 @@ export default function Layout({
             )}
             style={navIndicator.style}
           />
-          {NAV.map((item) => (
+          {NAV.filter((item) => can(item.permission)).map((item) => (
             <NavItem key={item.to} item={item} onNavigate={close} />
           ))}
         </nav>
@@ -257,14 +261,22 @@ export default function Layout({
                 )}
               </button>
             </Tooltip>
-            <TileLink to="/settings" label="Settings" icon={SettingsIcon} onNavigate={close} />
+            {can("settings.view", "audit.view") ? (
+              <TileLink to="/settings" label="Settings" icon={SettingsIcon} onNavigate={close} />
+            ) : null}
           </div>
 
           <div className="glass-ink flex items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5">
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">{user.username}</p>
-              <p className="text-[11px] opacity-70">Administrator</p>
-            </div>
+            <NavLink
+              to="/profile"
+              onClick={close}
+              viewTransition
+              className="min-w-0 flex-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--on-accent)/0.5)]"
+              aria-label="Your profile"
+            >
+              <p className="truncate text-sm font-semibold">{user.displayName || user.username}</p>
+              <p className="truncate text-[11px] opacity-70">{user.role.name}</p>
+            </NavLink>
             <Tooltip content="Sign out" side="top">
               <button
                 type="button"

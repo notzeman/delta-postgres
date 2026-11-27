@@ -21,6 +21,7 @@ import {
   TriangleAlert,
   UploadCloud,
 } from "lucide-react";
+import { useCan } from "../auth";
 import { api, downloadUrl, duration, fmtDate, formatBytes, timeAgo } from "../api";
 import type {
   Archive,
@@ -93,6 +94,8 @@ export default function ProjectDetail() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const snackbar = useSnackbar();
+  const can = useCan();
+  const canEdit = can("projects.edit");
   const [tab, setTab] = useState("overview");
   const [logJob, setLogJob] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
@@ -812,14 +815,16 @@ export default function ProjectDetail() {
         </div>
         <div className="flex flex-wrap gap-2">
           {project.ignored ? (
-            <Button
-              onClick={() => restoreProject.mutate()}
-              variant="primary"
-              loading={restoreProject.isPending}
-            >
-              <RotateCcw className="h-4 w-4" /> Restore project
-            </Button>
-          ) : (
+            canEdit ? (
+              <Button
+                onClick={() => restoreProject.mutate()}
+                variant="primary"
+                loading={restoreProject.isPending}
+              >
+                <RotateCcw className="h-4 w-4" /> Restore project
+              </Button>
+            ) : null
+          ) : can("backups.run") ? (
             <Button
               onClick={() => backupNow.mutate()}
               variant="primary"
@@ -828,7 +833,8 @@ export default function ProjectDetail() {
             >
               <Play className="h-4 w-4" /> Back up now
             </Button>
-          )}
+          ) : null}
+          {can("database.dump") ? (
           <a
             href={
               container?.state === "running"
@@ -849,6 +855,7 @@ export default function ProjectDetail() {
           >
             <Download className="h-4 w-4" /> Take current snapshot
           </a>
+          ) : null}
           <Button onClick={() => setTab("settings")}>
             <SlidersHorizontal className="h-4 w-4" /> Settings
           </Button>
@@ -862,7 +869,7 @@ export default function ProjectDetail() {
         tabs={[
           { id: "overview", label: "Overview" },
           { id: "backups", label: "Backups", count: archives.length },
-          { id: "restore", label: "Restore" },
+          ...(can("snapshots.restore") ? [{ id: "restore", label: "Restore" }] : []),
           { id: "settings", label: "Settings" },
           { id: "logs", label: "Jobs & logs", count: jobs.length },
         ]}
@@ -877,13 +884,15 @@ export default function ProjectDetail() {
               title="Project posture"
               subtitle="Live container and backup state"
               action={
-                <Button
-                  size="sm"
-                  onClick={() => refreshContainer.mutate()}
-                  loading={refreshContainer.isPending}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" /> Refresh container
-                </Button>
+                canEdit ? (
+                  <Button
+                    size="sm"
+                    onClick={() => refreshContainer.mutate()}
+                    loading={refreshContainer.isPending}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> Refresh container
+                  </Button>
+                ) : undefined
               }
             />
             <div className="grid gap-3 p-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -998,17 +1007,19 @@ export default function ProjectDetail() {
             subtitle="Encrypted, deduplicated snapshots in this repository"
             action={
               <div className="flex items-center gap-2">
-                <Tooltip content="Import dump file">
-                  <Button
-                    size="sm"
-                    type="button"
-                    onClick={() => importInputRef.current?.click()}
-                    loading={importDump.isPending}
-                    aria-label="Import dump file"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </Button>
-                </Tooltip>
+                {can("snapshots.import") ? (
+                  <Tooltip content="Import dump file">
+                    <Button
+                      size="sm"
+                      type="button"
+                      onClick={() => importInputRef.current?.click()}
+                      loading={importDump.isPending}
+                      aria-label="Import dump file"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </Button>
+                  </Tooltip>
+                ) : null}
                 <Button size="sm" onClick={() => syncArchives.mutate()} loading={syncArchives.isPending}>
                   <RefreshCw className="h-3.5 w-3.5" /> Sync
                 </Button>
@@ -1032,9 +1043,11 @@ export default function ProjectDetail() {
               title="No archives yet"
               description="Run the first backup to create a Borg repository and archive."
               action={
-                <Button variant="primary" onClick={() => backupNow.mutate()} loading={backupNow.isPending}>
-                  <Play className="h-4 w-4" /> Back up now
-                </Button>
+                can("backups.run") ? (
+                  <Button variant="primary" onClick={() => backupNow.mutate()} loading={backupNow.isPending}>
+                    <Play className="h-4 w-4" /> Back up now
+                  </Button>
+                ) : undefined
               }
             />
           ) : (
@@ -1084,6 +1097,7 @@ export default function ProjectDetail() {
                                 {archive.label || archive.name}
                               </span>
                               {archive.imported ? <Badge tone="blue">imported</Badge> : null}
+                              {can("snapshots.label") ? (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1096,6 +1110,7 @@ export default function ProjectDetail() {
                               >
                                 <Pencil className="h-3 w-3" />
                               </button>
+                              ) : null}
                             </>
                           )}
                         </div>
@@ -1115,6 +1130,7 @@ export default function ProjectDetail() {
                       </td>
                       <td className="px-5 py-3">
                         <div className="flex items-center justify-end gap-1">
+                          {can("snapshots.download") ? (
                           <Tooltip content="Download .dump">
                             <button
                               type="button"
@@ -1126,6 +1142,8 @@ export default function ProjectDetail() {
                               <Download className="h-3.5 w-3.5" />
                             </button>
                           </Tooltip>
+                          ) : null}
+                          {can("snapshots.verify") ? (
                           <Tooltip content="Verify archive integrity">
                             <button
                               onClick={() => verifyArchive.mutate(archive.name)}
@@ -1135,6 +1153,8 @@ export default function ProjectDetail() {
                               <ShieldCheck className="h-3.5 w-3.5" />
                             </button>
                           </Tooltip>
+                          ) : null}
+                          {can("snapshots.restore") ? (
                           <Tooltip content="Restore this archive">
                             <button
                               onClick={() => {
@@ -1147,6 +1167,8 @@ export default function ProjectDetail() {
                               <RotateCcw className="h-3.5 w-3.5" />
                             </button>
                           </Tooltip>
+                          ) : null}
+                          {can("snapshots.delete") ? (
                           <Tooltip content="Delete archive" side="left">
                             <button
                               onClick={() => {
@@ -1159,6 +1181,7 @@ export default function ProjectDetail() {
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </Tooltip>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -1170,7 +1193,7 @@ export default function ProjectDetail() {
         </Card>
       ) : null}
 
-      {tab === "restore" ? (
+      {tab === "restore" && can("snapshots.restore") ? (
         <div className="grid gap-6 xl:grid-cols-2">
           <Card>
             <CardHeader
@@ -1303,14 +1326,16 @@ export default function ProjectDetail() {
               {restoreError ? (
                 <div className="space-y-2">
                   <ErrorBox message={restoreError} />
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => refreshContainer.mutate()}
-                    loading={refreshContainer.isPending}
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" /> Refresh container and retry
-                  </Button>
+                  {canEdit ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => refreshContainer.mutate()}
+                      loading={refreshContainer.isPending}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Refresh container and retry
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
               <div className="flex items-center justify-between gap-3">
@@ -1407,14 +1432,23 @@ export default function ProjectDetail() {
       {tab === "settings" ? (
         <div className="grid gap-6 xl:grid-cols-3">
           <Card className="xl:col-span-2">
-            <CardHeader title="Project settings" subtitle="Schedule, retention, retries, and backup scope" />
+            <CardHeader
+              title="Project settings"
+              subtitle={
+                canEdit
+                  ? "Schedule, retention, retries, and backup scope"
+                  : "Read-only: your role can view but not change project settings"
+              }
+            />
             <form
               className="space-y-4 p-5"
               onSubmit={(event) => {
                 event.preventDefault();
-                saveSettings.mutate();
+                if (canEdit) saveSettings.mutate();
               }}
             >
+              {/* A disabled fieldset disables every control inside it natively. */}
+              <fieldset disabled={!canEdit} className="min-w-0 space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Project name">
                   <Input
@@ -1695,14 +1729,18 @@ export default function ProjectDetail() {
                   onChange={(event) => setForm((f) => ({ ...f, notes: event.target.value }))}
                 />
               </Field>
-              <div className="flex justify-end">
-                <Button type="submit" variant="primary" loading={saveSettings.isPending}>
-                  <Save className="h-4 w-4" /> Save settings
-                </Button>
-              </div>
+              {canEdit ? (
+                <div className="flex justify-end">
+                  <Button type="submit" variant="primary" loading={saveSettings.isPending}>
+                    <Save className="h-4 w-4" /> Save settings
+                  </Button>
+                </div>
+              ) : null}
+              </fieldset>
             </form>
           </Card>
 
+          {can("projects.delete") ? (
           <Card className="h-fit border-rose-500/20">
             <CardHeader
               title="Move to Ignored"
@@ -1725,12 +1763,16 @@ export default function ProjectDetail() {
               </Button>
             </div>
           </Card>
+          ) : null}
         </div>
       ) : null}
 
       {tab === "logs" ? (
         <Card>
-          <CardHeader title="Recent jobs" subtitle="Click a job to stream its persisted log" />
+          <CardHeader
+            title="Recent jobs"
+            subtitle={can("jobs.view") ? "Click a job to stream its persisted log" : "Your role can't open job logs"}
+          />
           <div className="divide-y divide-white/5">
             {jobs.length === 0 ? (
               <EmptyState title="No jobs yet" description="Backups will appear here." />
@@ -1739,7 +1781,8 @@ export default function ProjectDetail() {
                 <button
                   key={job.id}
                   onClick={() => setLogJob(job.id)}
-                  className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-white/[0.03]"
+                  disabled={!can("jobs.view")}
+                  className="flex w-full disabled:cursor-default disabled:hover:bg-transparent items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-white/[0.03]"
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <Terminal className="h-4 w-4 shrink-0 text-slate-500" />

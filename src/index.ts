@@ -6,7 +6,7 @@ import multipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import { config, ensureRuntimeDirs } from "./config";
 import { initDb, countUsers, getSettings } from "./db";
-import { currentUser } from "./auth";
+import { loadSessionUser, satisfiesAccess } from "./auth";
 import { registerApi } from "./routes";
 import { startJobWorker, stopJobWorker } from "./jobs";
 import { startScheduler, stopScheduler } from "./scheduler";
@@ -84,23 +84,42 @@ async function main(): Promise<void> {
     app.log.warn(`Web build not found at ${webDist}; API-only mode`);
   }
 
+  // RBAC, fail-closed: every /api route must declare `config.access`, or the
+  // server refuses to start. An endpoint can't ship unguarded by accident.
+  const undeclared: string[] = [];
+  app.addHook("onRoute", (route) => {
+    if (!route.url.startsWith("/api")) return;
+    const access = (route.config as { access?: unknown } | undefined)?.access;
+    if (access === undefined) {
+      const methods = Array.isArray(route.method) ? route.method.join(",") : route.method;
+      undeclared.push(`${methods} ${route.url}`);
+    }
+  });
+
   app.addHook("preHandler", async (request, reply) => {
     if (!request.url.startsWith("/api")) return;
-    if (
-      request.url === "/api/health" ||
-      request.url.startsWith("/api/auth/login") ||
-      request.url === "/api/auth/me" ||
-      request.url === "/api/auth/logout"
-    ) {
+    const access = request.routeOptions.config?.access;
+    if (access === "public") {
+      // Still resolve the user so public routes (e.g. /auth/me) can use it.
+      request.user = await loadSessionUser(request);
       return;
     }
-    const user = currentUser(request);
+    const user = await loadSessionUser(request);
+    request.user = user;
     if (!user) {
       return reply.code(401).send({ error: "Unauthorized" });
+    }
+    // Unmatched /api URLs fall through to the 404 handler for signed-in users.
+    if (access === undefined) return;
+    if (!satisfiesAccess(user, access)) {
+      return reply.code(403).send({ error: "You don't have permission to do that" });
     }
   });
 
   await registerApi(app);
+  if (undeclared.length) {
+    throw new Error(`API routes missing an RBAC access declaration:\n  ${undeclared.join("\n  ")}`);
+  }
 
   app.setNotFoundHandler((request, reply) => {
     if (request.raw.url?.startsWith("/api")) {

@@ -262,3 +262,71 @@ export interface AuditResponse {
     totalPages: number;
   };
 }
+
+// ---------- Access control ----------
+export type Permission =
+  | "overview.view"
+  | "projects.view"
+  | "projects.create"
+  | "projects.edit"
+  | "projects.delete"
+  | "backups.run"
+  | "backups.runAll"
+  | "jobs.view"
+  | "jobs.cancel"
+  | "snapshots.label"
+  | "snapshots.verify"
+  | "snapshots.download"
+  | "snapshots.import"
+  | "snapshots.delete"
+  | "snapshots.restore"
+  | "database.dump"
+  | "servers.view"
+  | "servers.manage"
+  | "servers.scan"
+  | "settings.view"
+  | "settings.edit"
+  | "audit.view"
+  | "users.manage";
+
+export interface RoleRef {
+  id: number;
+  key: string | null;
+  name: string;
+}
+
+export interface SessionUser {
+  id: number;
+  username: string;
+  displayName: string | null;
+  role: RoleRef;
+  isAdmin: boolean;
+  permissions: Permission[];
+}
+
+export interface PermissionDef {
+  key: Permission;
+  group: string;
+  label: string;
+  description: string;
+  dangerous?: boolean;
+  requires?: Permission[];
+}
+
+export interface Role extends RoleRef {
+  description: string | null;
+  permissions: Permission[];
+  isSystem: boolean;
+  locked: boolean;
+  userCount: number;
+}
+
+export interface ManagedUser {
+  id: number;
+  username: string;
+  displayName: string | null;
+  role: RoleRef;
+  isActive: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+}

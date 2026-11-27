@@ -13,6 +13,7 @@ import {
   PowerOff,
   WifiOff,
 } from "lucide-react";
+import { useCan } from "../auth";
 import { api, fmtDate } from "../api";
 import type { DockerServer } from "../types";
 import {
@@ -449,6 +450,8 @@ function ServerFormModal({
 
 export default function Servers() {
   const queryClient = useQueryClient();
+  const can = useCan();
+  const manage = can("servers.manage");
   const serversQuery = useQuery({
     queryKey: ["servers"],
     queryFn: () => api<{ servers: DockerServer[] }>("/servers"),
@@ -527,9 +530,11 @@ export default function Servers() {
           <Button onClick={() => serversQuery.refetch()} loading={serversQuery.isFetching}>
             <RefreshCw className="h-4 w-4" /> Refresh
           </Button>
-          <Button variant="primary" onClick={openAdd}>
-            <Plus className="h-4 w-4" /> Add server
-          </Button>
+          {manage ? (
+            <Button variant="primary" onClick={openAdd}>
+              <Plus className="h-4 w-4" /> Add server
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -547,9 +552,11 @@ export default function Servers() {
             title="No Docker servers"
             description="Add a local socket or a remote Docker Engine API connection."
             action={
-              <Button variant="primary" onClick={openAdd}>
-                <Plus className="h-4 w-4" /> Add server
-              </Button>
+              manage ? (
+                <Button variant="primary" onClick={openAdd}>
+                  <Plus className="h-4 w-4" /> Add server
+                </Button>
+              ) : undefined
             }
           />
         </Card>
@@ -635,33 +642,40 @@ export default function Servers() {
                   </p>
                 ) : null}
 
+                {can("servers.scan") || manage ? (
                 <div className="mt-5 flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => {
-                      setError("");
-                      scan.mutate(server.id);
-                    }}
-                    loading={scan.isPending && scan.variables === server.id}
-                    disabled={!server.enabled}
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" /> Scan now
-                  </Button>
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setError("");
-                      test.mutate(server.id);
-                    }}
-                    loading={test.isPending && test.variables === server.id}
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Test
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => openEdit(server)}>
-                    <Pencil className="h-3.5 w-3.5" /> Edit
-                  </Button>
-                  {server.type !== "local" ? (
+                  {can("servers.scan") ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => {
+                        setError("");
+                        scan.mutate(server.id);
+                      }}
+                      loading={scan.isPending && scan.variables === server.id}
+                      disabled={!server.enabled}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Scan now
+                    </Button>
+                  ) : null}
+                  {manage ? (
+                    <>
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setError("");
+                          test.mutate(server.id);
+                        }}
+                        loading={test.isPending && test.variables === server.id}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Test
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => openEdit(server)}>
+                        <Pencil className="h-3.5 w-3.5" /> Edit
+                      </Button>
+                    </>
+                  ) : null}
+                  {manage && server.type !== "local" ? (
                     <Button
                       size="sm"
                       variant="danger"
@@ -676,6 +690,7 @@ export default function Servers() {
                     </Button>
                   ) : null}
                 </div>
+                ) : null}
               </Card>
             );
           })}

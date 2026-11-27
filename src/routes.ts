@@ -28,7 +28,10 @@ import {
   getActor,
   checkLoginRate,
   resetLoginRate,
+  toSessionUser,
+  hasPermission,
 } from "./auth";
+import { registerAccessApi } from "./accessRoutes";
 import {
   isPostgresImage,
   dockerVersion,
@@ -149,7 +152,7 @@ function safeDbFile(db: string): string {
 
 export async function registerApi(app: FastifyInstance): Promise<void> {
   // ---------- Auth ----------
-  app.post("/api/auth/login", async (request, reply) => {
+  app.post("/api/auth/login", { config: { access: "public" } }, async (request, reply) => {
     const ip = request.ip;
     if (!checkLoginRate(ip)) {
       return sendError(reply, 429, "Too many login attempts. Try again in a minute.");
@@ -166,31 +169,32 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
       .object({ username: z.string().min(1), password: z.string().min(1) })
       .safeParse(request.body);
     if (!body.success) return sendError(reply, 400, "Username and password are required");
-    const ok = await verifyCredentials(body.data.username, body.data.password);
-    if (!ok) {
+    const user = await verifyCredentials(body.data.username, body.data.password);
+    if (!user) {
       audit("anonymous", "login.failed", body.data.username).catch(() => {});
       return sendError(reply, 401, "Invalid credentials");
     }
     resetLoginRate(ip);
-    const token = signSession(body.data.username);
-    setSessionCookie(reply, token);
-    await audit(body.data.username, "login.success", body.data.username);
-    return { user: { username: body.data.username } };
+    setSessionCookie(reply, signSession(user));
+    await pool.query(`UPDATE users SET last_login_at = now() WHERE id = $1`, [user.id]);
+    await audit(user.username, "login.success", user.username);
+    return { user: toSessionUser(user) };
   });
 
-  app.post("/api/auth/logout", async (request, reply) => {
+  app.post("/api/auth/logout", { config: { access: "public" } }, async (request, reply) => {
     clearSessionCookie(reply);
     await audit(getActor(request), "logout");
     return { ok: true };
   });
 
-  app.get("/api/auth/me", async (request) => {
-    const user = currentUser(request);
-    return { user };
+  app.get("/api/auth/me", { config: { access: "public" } }, async (request) => {
+    return { user: currentUser(request) };
   });
 
+  registerAccessApi(app);
+
   // ---------- Health ----------
-  app.get("/api/health", async () => {
+  app.get("/api/health", { config: { access: "public" } }, async () => {
     const settings = await getSettings();
     const checks: Record<string, unknown> = {
       time: new Date().toISOString(),
@@ -234,7 +238,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
   });
 
   // ---------- Docker servers ----------
-  app.get("/api/servers", async () => {
+  app.get("/api/servers", { config: { access: ["servers.view", "projects.view"] } }, async () => {
     const servers = await listServers();
     const counts = await pool.query<{ server_id: number; count: string }>(
       `SELECT server_id, count(*)::text AS count FROM projects
@@ -256,7 +260,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return { servers: result };
   });
 
-  app.post("/api/servers", async (request, reply) => {
+  app.post("/api/servers", { config: { access: "servers.manage" } }, async (request, reply) => {
     const schema = z.object({
       name: z.string().min(1).max(80),
       type: z.enum(["local", "tcp", "ssh"]),
@@ -371,7 +375,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     });
   });
 
-  app.patch("/api/servers/:id", async (request, reply) => {
+  app.patch("/api/servers/:id", { config: { access: "servers.manage" } }, async (request, reply) => {
     const id = Number((request.params as any).id);
     const server = await getServer(id);
     if (!server) return sendError(reply, 404, "Docker server not found");
@@ -451,7 +455,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.delete("/api/servers/:id", async (request, reply) => {
+  app.delete("/api/servers/:id", { config: { access: "servers.manage" } }, async (request, reply) => {
     const id = Number((request.params as any).id);
     const server = await getServer(id);
     if (!server) return sendError(reply, 404, "Docker server not found");
@@ -478,7 +482,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.post("/api/servers/test", async (request, reply) => {
+  app.post("/api/servers/test", { config: { access: "servers.manage" } }, async (request, reply) => {
     const schema = z.object({
       id: z.number().int().positive().optional(),
       type: z.enum(["local", "tcp", "ssh"]).default("tcp"),
@@ -546,13 +550,13 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return status;
   });
 
-  app.post("/api/servers/:id/test", async (request, reply) => {
+  app.post("/api/servers/:id/test", { config: { access: "servers.manage" } }, async (request, reply) => {
     const server = await getServer(Number((request.params as any).id));
     if (!server) return sendError(reply, 404, "Docker server not found");
     return serverStatus(server);
   });
 
-  app.post("/api/servers/:id/scan", async (request, reply) => {
+  app.post("/api/servers/:id/scan", { config: { access: "servers.scan" } }, async (request, reply) => {
     const server = await getServer(Number((request.params as any).id));
     if (!server) return sendError(reply, 404, "Docker server not found");
     try {
@@ -573,7 +577,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
   });
 
   // ---------- Stats ----------
-  app.get("/api/stats", async (request) => {
+  app.get("/api/stats", { config: { access: "overview.view" } }, async (request) => {
     const serverId = queryServerId(request);
     const projects = await getProjects(serverId);
     const projectIds = projects.map((p) => p.id);
@@ -645,7 +649,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.get("/api/stats/repo-size", async (request) => {
+  app.get("/api/stats/repo-size", { config: { access: "overview.view" } }, async (request) => {
     const serverId = queryServerId(request);
     const projects = await getProjects(serverId);
     const sizes = await Promise.all(projects.map((project) => repoSizeBytes(project)));
@@ -653,7 +657,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
   });
 
   // ---------- Discovery ----------
-  app.get("/api/discovery", async (request) => {
+  app.get("/api/discovery", { config: { access: "projects.view" } }, async (request) => {
     const serverId = queryServerId(request);
     // "Rescan" asks for live data; background loads may use the cache.
     const fresh = (request.query as any)?.refresh === "1";
@@ -706,7 +710,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.post("/api/discovery/ignore", async (request, reply) => {
+  app.post("/api/discovery/ignore", { config: { access: "projects.edit" } }, async (request, reply) => {
     const body = z
       .object({
         serverId: z.number().int().positive(),
@@ -737,7 +741,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  app.get("/api/containers", async (request, reply) => {
+  app.get("/api/containers", { config: { access: "projects.create" } }, async (request, reply) => {
     const serverId = queryServerId(request);
     const server = serverId ? await getServer(serverId) : await getLocalServer();
     if (!server) return sendError(reply, 404, "Docker server not found");
@@ -761,7 +765,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.post("/api/projects/inspect", async (request, reply) => {
+  app.post("/api/projects/inspect", { config: { access: "projects.create" } }, async (request, reply) => {
     const body = z
       .object({
         container: z.string().min(1),
@@ -798,7 +802,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
   });
 
   // ---------- Projects ----------
-  app.get("/api/projects", async (request) => {
+  app.get("/api/projects", { config: { access: "projects.view" } }, async (request) => {
     const serverId = queryServerId(request);
     const includeIgnored = (request.query as any)?.includeIgnored === "1";
     const projects = await getProjects(serverId, includeIgnored);
@@ -846,7 +850,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return { projects: result };
   });
 
-  app.post("/api/projects", async (request, reply) => {
+  app.post("/api/projects", { config: { access: "projects.create" } }, async (request, reply) => {
     const schema = z.object({
       name: z.string().min(1).max(120),
       serverId: z.number().int().positive().optional(),
@@ -953,7 +957,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
    * One-field add: locate the compose project started from a compose file path,
    * pick its PostgreSQL container and create the project with global settings.
    */
-  app.post("/api/projects/from-compose", async (request, reply) => {
+  app.post("/api/projects/from-compose", { config: { access: "projects.create" } }, async (request, reply) => {
     const body = z
       .object({
         path: z.string().trim().min(1).max(1024),
@@ -1035,7 +1039,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return reply.code(201).send({ project: created || rows[0] });
   });
 
-  app.get("/api/projects/:id", async (request, reply) => {
+  app.get("/api/projects/:id", { config: { access: "projects.view" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const archives = await getArchives(project.id);
@@ -1083,7 +1087,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.patch("/api/projects/:id", async (request, reply) => {
+  app.patch("/api/projects/:id", { config: { access: "projects.edit" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const schema = z.object({
@@ -1196,7 +1200,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return { project: updated || rows[0] };
   });
 
-  app.delete("/api/projects/:id", async (request, reply) => {
+  app.delete("/api/projects/:id", { config: { access: "projects.delete" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     // Soft-delete: keep the project, archives, jobs, and repository so it can
@@ -1223,7 +1227,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.post("/api/projects/:id/refresh-container", async (request, reply) => {
+  app.post("/api/projects/:id/refresh-container", { config: { access: "projects.edit" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const server = await getServer(project.server_id);
@@ -1259,7 +1263,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
   });
 
   // ---------- Backups ----------
-  app.post("/api/projects/:id/backup", async (request, reply) => {
+  app.post("/api/projects/:id/backup", { config: { access: "backups.run" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     if (project.ignored) return sendError(reply, 400, "Project is in the Ignored section. Restore it first.");
@@ -1269,7 +1273,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return reply.code(202).send({ job });
   });
 
-  app.post("/api/backups", async (request) => {
+  app.post("/api/backups", { config: { access: "backups.runAll" } }, async (request) => {
     const body = z
       .object({ serverId: z.number().int().positive().optional() })
       .safeParse(request.body || {});
@@ -1282,25 +1286,25 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return { jobs };
   });
 
-  app.get("/api/jobs", async (request) => {
+  app.get("/api/jobs", { config: { access: "jobs.view" } }, async (request) => {
     const query = request.query as any;
     const limit = Math.min(Number(query.limit || 100), 500);
     return { jobs: await getJobs(limit) };
   });
 
-  app.get("/api/jobs/:id", async (request, reply) => {
+  app.get("/api/jobs/:id", { config: { access: "jobs.view" } }, async (request, reply) => {
     const job = await getJob(Number((request.params as any).id));
     if (!job) return sendError(reply, 404, "Job not found");
     return { job, log: readJobLog(job.id) };
   });
 
-  app.get("/api/jobs/:id/log", async (request, reply) => {
+  app.get("/api/jobs/:id/log", { config: { access: "jobs.view" } }, async (request, reply) => {
     const job = await getJob(Number((request.params as any).id));
     if (!job) return sendError(reply, 404, "Job not found");
     return { log: readJobLog(job.id) };
   });
 
-  app.post("/api/jobs/:id/cancel", async (request, reply) => {
+  app.post("/api/jobs/:id/cancel", { config: { access: "jobs.cancel" } }, async (request, reply) => {
     const id = Number((request.params as any).id);
     const job = await getJob(id);
     if (!job) return sendError(reply, 404, "Job not found");
@@ -1310,7 +1314,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
   });
 
   // ---------- Archives ----------
-  app.get("/api/projects/:id/archives", async (request, reply) => {
+  app.get("/api/projects/:id/archives", { config: { access: "projects.view" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const query = request.query as any;
@@ -1324,7 +1328,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return { archives: await getArchives(project.id) };
   });
 
-  app.post("/api/projects/:id/archives/sync", async (request, reply) => {
+  app.post("/api/projects/:id/archives/sync", { config: { access: "projects.view" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     try {
@@ -1335,7 +1339,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get("/api/projects/:id/archives/:name/files", async (request, reply) => {
+  app.get("/api/projects/:id/archives/:name/files", { config: { access: "projects.view" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const name = archiveName(request);
@@ -1358,7 +1362,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get("/api/projects/:id/archives/:name/databases", async (request, reply) => {
+  app.get("/api/projects/:id/archives/:name/databases", { config: { access: "projects.view" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const name = archiveName(request);
@@ -1403,7 +1407,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.patch("/api/projects/:id/archives/:name", async (request, reply) => {
+  app.patch("/api/projects/:id/archives/:name", { config: { access: "snapshots.label" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const name = archiveName(request);
@@ -1422,7 +1426,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return { ok: true, label: parsed.data.label };
   });
 
-  app.get("/api/projects/:id/archives/:name/dump", async (request, reply) => {
+  app.get("/api/projects/:id/archives/:name/dump", { config: { access: "snapshots.download" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const name = archiveName(request);
@@ -1486,7 +1490,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.delete("/api/projects/:id/archives/:name", async (request, reply) => {
+  app.delete("/api/projects/:id/archives/:name", { config: { access: "snapshots.delete" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const name = archiveName(request);
@@ -1504,7 +1508,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post("/api/projects/:id/archives/:name/verify", async (request, reply) => {
+  app.post("/api/projects/:id/archives/:name/verify", { config: { access: "snapshots.verify" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const name = archiveName(request);
@@ -1522,7 +1526,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post("/api/projects/:id/restore", async (request, reply) => {
+  app.post("/api/projects/:id/restore", { config: { access: "snapshots.restore" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const body = z
@@ -1641,7 +1645,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
    * project's container and streams it straight to the browser. Nothing is
    * stored. Takes the server's single dump slot, so it never overlaps a backup.
    */
-  app.get("/api/projects/:id/dump", async (request, reply) => {
+  app.get("/api/projects/:id/dump", { config: { access: "database.dump" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const server = await getServer(project.server_id);
@@ -1749,7 +1753,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post("/api/projects/:id/import-dump", async (request, reply) => {
+  app.post("/api/projects/:id/import-dump", { config: { access: "snapshots.import" } }, async (request, reply) => {
     const project = await requireProject(request, reply);
     if (!project) return;
     const data = await request.file();
@@ -1890,8 +1894,33 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
   });
 
   // ---------- Settings ----------
-  app.get("/api/settings", async () => {
+  // Project pages need the global defaults; only settings.view sees the webhook
+  // URL (it often embeds a secret token) and host paths.
+  app.get("/api/settings", { config: { access: ["settings.view", "projects.view"] } }, async (request) => {
     const stored = await getSettings();
+    if (!hasPermission(currentUser(request), "settings.view")) {
+      return {
+        settings: {
+          globalCron: stored.globalCron ?? config.defaultCron,
+          keepDaily: stored.keepDaily ?? config.keepDaily,
+          keepWeekly: stored.keepWeekly ?? config.keepWeekly,
+          keepMonthly: stored.keepMonthly ?? config.keepMonthly,
+          defaultMaxRetries: Number(stored.defaultMaxRetries ?? config.defaultMaxRetries),
+          defaultRetryDelayMinutes: Number(
+            stored.defaultRetryDelayMinutes ?? config.defaultRetryDelayMinutes,
+          ),
+          defaultCompression: String(stored.defaultCompression || config.defaultCompression),
+          defaultSnapshotCompression: String(
+            stored.defaultSnapshotCompression || config.defaultSnapshotCompression,
+          ),
+          notificationWebhook: "",
+          autoAddProjects: stored.autoAddProjects !== false,
+          timezone: String(stored.timezone || config.timezone),
+          concurrency: Number(stored.concurrency || config.concurrency),
+          appVersion: config.appVersion,
+        },
+      };
+    }
     return {
       settings: {
         globalCron: stored.globalCron ?? config.defaultCron,
@@ -1918,7 +1947,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.patch("/api/settings", async (request, reply) => {
+  app.patch("/api/settings", { config: { access: "settings.edit" } }, async (request, reply) => {
     const schema = z.object({
       globalCron: z.string().optional(),
       keepDaily: z.number().int().min(0).optional(),
@@ -1964,7 +1993,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  app.get("/api/audit", async (request) => {
+  app.get("/api/audit", { config: { access: "audit.view" } }, async (request) => {
     const query = request.query as any;
     const page = Math.max(1, Number(query.page) || 1);
     const pageSize = Math.min(100, Math.max(5, Number(query.pageSize) || 20));

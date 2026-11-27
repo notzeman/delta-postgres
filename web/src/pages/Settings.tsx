@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react";
+import { useCan } from "../auth";
 import { api, fmtDate, formatBytes } from "../api";
 import type { AuditResponse, Settings as SettingsType, Health } from "../types";
 import {
@@ -72,9 +73,14 @@ const TIMEZONES: string[] = (() => {
 
 export default function Settings() {
   const queryClient = useQueryClient();
+  const can = useCan();
+  const canView = can("settings.view");
+  const canEdit = can("settings.edit");
+  const canAudit = can("audit.view");
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: () => api<{ settings: SettingsType }>("/settings"),
+    enabled: canView,
   });
   const healthQuery = useQuery({
     queryKey: ["health"],
@@ -87,6 +93,7 @@ export default function Settings() {
     queryKey: ["audit", auditPage, auditPageSize],
     queryFn: () =>
       api<AuditResponse>(`/audit?page=${auditPage}&pageSize=${auditPageSize}`),
+    enabled: canAudit,
   });
 
   useEffect(() => {
@@ -225,19 +232,26 @@ export default function Settings() {
       {error ? <ErrorBox message={error} /> : null}
 
       <div className="grid gap-6 xl:grid-cols-3">
+        {canView ? (
         <Card className="xl:col-span-2">
           <CardHeader
             title="Global defaults"
-            subtitle="Applied to projects that inherit global defaults"
+            subtitle={
+              canEdit
+                ? "Applied to projects that inherit global defaults"
+                : "Read-only: your role can view but not change settings"
+            }
             action={<CalendarClock className="h-4 w-4 text-slate-500" />}
           />
           <form
             className="space-y-4 p-5"
             onSubmit={(event) => {
               event.preventDefault();
-              save.mutate();
+              if (canEdit) save.mutate();
             }}
           >
+            {/* A disabled fieldset disables every control inside it natively. */}
+            <fieldset disabled={!canEdit} className="min-w-0 space-y-4">
             <CronField
               value={form.globalCron}
               onChange={(value) => setForm((f) => ({ ...f, globalCron: value }))}
@@ -470,12 +484,16 @@ export default function Settings() {
                 Borg repositories use <span className="font-mono text-slate-400">repokey-blake2</span>{" "}
                 encryption with the passphrase in <span className="font-mono text-slate-400">BORG_PASSPHRASE</span>.
               </p>
-              <Button type="submit" variant="primary" loading={save.isPending}>
-                <Save className="h-4 w-4" /> Save settings
-              </Button>
+              {canEdit ? (
+                <Button type="submit" variant="primary" loading={save.isPending}>
+                  <Save className="h-4 w-4" /> Save settings
+                </Button>
+              ) : null}
             </div>
+            </fieldset>
           </form>
         </Card>
+        ) : null}
 
         <div className="space-y-6">
           <Card>
@@ -531,6 +549,7 @@ export default function Settings() {
         </div>
       </div>
 
+      {canAudit ? (
       <Card>
         <CardHeader
           title="Audit log"
@@ -594,9 +613,10 @@ export default function Settings() {
           />
         ) : null}
       </Card>
+      ) : null}
 
       <UnsavedChangesGuard
-        dirty={isDirty}
+        dirty={canEdit && isDirty}
         onSave={async () => {
           await save.mutateAsync();
           setSavedForm(form);

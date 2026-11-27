@@ -22,6 +22,9 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     if (response.status === 401 && !path.startsWith("/auth/login")) {
       window.dispatchEvent(new Event("dp:unauthorized"));
     }
+    if (response.status === 403) {
+      window.dispatchEvent(new Event("dp:forbidden"));
+    }
     throw new ApiError(message, response.status);
   }
   if (response.status === 204) return undefined as T;

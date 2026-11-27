@@ -25,6 +25,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { useCan } from "../auth";
 import { api, formatBytes, timeAgo } from "../api";
 import type { Health, Project, Stats, DockerServer } from "../types";
 import {
@@ -289,6 +290,7 @@ function LedgerStat({
 
 export default function Dashboard() {
   const queryClient = useQueryClient();
+  const can = useCan();
   const [serverFilter, setServerFilter] = useState("all");
   const serverQuery = serverFilter === "all" ? "" : `?serverId=${serverFilter}`;
   const statsQuery = useQuery({
@@ -429,19 +431,23 @@ export default function Dashboard() {
               ariaLabel="Filter by Docker server"
               className="w-44"
             />
-            <Button
-              variant="primary"
-              onClick={() => backupAll.mutate()}
-              loading={backupAll.isPending}
-              disabled={projects.length === 0}
-            >
-              <Zap className="h-4 w-4" />
-              Back up all
-            </Button>
-            <Link to="/projects" className="btn-secondary">
-              <Plus className="h-4 w-4" />
-              Add project
-            </Link>
+            {can("backups.runAll") ? (
+              <Button
+                variant="primary"
+                onClick={() => backupAll.mutate()}
+                loading={backupAll.isPending}
+                disabled={projects.length === 0}
+              >
+                <Zap className="h-4 w-4" />
+                Back up all
+              </Button>
+            ) : null}
+            {can("projects.create") ? (
+              <Link to="/projects" className="btn-secondary">
+                <Plus className="h-4 w-4" />
+                Add project
+              </Link>
+            ) : null}
           </div>
         </div>
 
@@ -547,9 +553,11 @@ export default function Dashboard() {
                   title="No projects yet"
                   description="Scan your Docker hosts for PostgreSQL containers, or add one by hand."
                   action={
-                    <Link to="/projects" className="btn-primary text-xs">
-                      <Plus className="h-4 w-4" /> Add project
-                    </Link>
+                    can("projects.create") ? (
+                      <Link to="/projects" className="btn-primary text-xs">
+                        <Plus className="h-4 w-4" /> Add project
+                      </Link>
+                    ) : undefined
                   }
                 />
               ) : (
@@ -590,16 +598,18 @@ export default function Dashboard() {
                           <p className="text-xs text-slate-500">Next run</p>
                           <p className="text-[13px] text-slate-200">{timeAgo(project.next_run_at)}</p>
                         </div>
-                        <HoverTip content="Back up this project now">
-                          <Button
-                            size="sm"
-                            onClick={() => backupOne.mutate(project.id)}
-                            loading={backupOne.isPending && backupOne.variables === project.id}
-                            aria-label="Back up now"
-                          >
-                            <Play className="h-3.5 w-3.5" />
-                          </Button>
-                        </HoverTip>
+                        {can("backups.run") ? (
+                          <HoverTip content="Back up this project now">
+                            <Button
+                              size="sm"
+                              onClick={() => backupOne.mutate(project.id)}
+                              loading={backupOne.isPending && backupOne.variables === project.id}
+                              aria-label="Back up now"
+                            >
+                              <Play className="h-3.5 w-3.5" />
+                            </Button>
+                          </HoverTip>
+                        ) : null}
                         <HoverTip content="Open project">
                           <Link
                             to={`/projects/${project.id}`}
@@ -622,9 +632,11 @@ export default function Dashboard() {
                   title="Recent activity"
                   subtitle="Latest backup jobs"
                   action={
-                    <Link to="/activity" className="text-xs text-accent-300 hover:text-accent-200">
-                      All jobs
-                    </Link>
+                    can("jobs.view") ? (
+                      <Link to="/activity" className="text-xs text-accent-300 hover:text-accent-200">
+                        All jobs
+                      </Link>
+                    ) : undefined
                   }
                 />
                 {statsLoading ? (

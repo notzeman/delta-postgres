@@ -1,5 +1,6 @@
 import { Pool } from "pg";
 import { config } from "./config";
+import { ADMIN_ROLE_KEY, BUILTIN_ROLES } from "./permissions";
 
 export const pool = new Pool({
   connectionString: config.databaseUrl,
@@ -80,9 +81,32 @@ export interface Archive {
 export interface User {
   id: number;
   username: string;
+  display_name: string | null;
   password_hash: string;
+  role_id: number;
+  is_active: boolean;
+  token_version: number;
+  last_login_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface RoleRow {
+  id: number;
+  key: string | null;
+  name: string;
+  description: string | null;
+  permissions: string[];
+  is_system: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A user joined with its role, as loaded for every authenticated request. */
+export interface UserWithRole extends User {
+  role_key: string | null;
+  role_name: string;
+  role_permissions: string[];
 }
 
 export interface ServerRow {
@@ -356,6 +380,55 @@ export async function ensureSchema(): Promise<void> {
       `ALTER TABLE ignored_projects ADD PRIMARY KEY (server_id, compose_project)`,
     );
   }
+
+  await ensureRbacSchema();
+}
+
+// Multi-user / RBAC migration: roles table, seeded built-in roles, and every
+// pre-existing user promoted to Administrator so nobody loses access.
+async function ensureRbacSchema(): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS roles (
+      id SERIAL PRIMARY KEY,
+      key TEXT UNIQUE,
+      name TEXT NOT NULL,
+      description TEXT,
+      permissions JSONB NOT NULL DEFAULT '[]'::jsonb,
+      is_system BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_roles_name ON roles(lower(name));
+  `);
+  // Seed only when missing so admin edits to built-in roles survive restarts.
+  for (const role of BUILTIN_ROLES) {
+    await pool.query(
+      `INSERT INTO roles(key, name, description, permissions, is_system)
+       SELECT $1::text, $2::text, $3::text, $4::jsonb, $5::boolean
+       WHERE NOT EXISTS (SELECT 1 FROM roles WHERE key = $1::text OR lower(name) = lower($2::text))`,
+      [role.key, role.name, role.description, JSON.stringify(role.permissions), role.system],
+    );
+  }
+  const admin = await pool.query<{ id: number }>(
+    `SELECT id FROM roles WHERE key = $1`,
+    [ADMIN_ROLE_KEY],
+  );
+  const adminRoleId = admin.rows[0]?.id;
+  if (!adminRoleId) throw new Error("Unable to initialize the Administrator role");
+
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT`);
+  await pool.query(
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS role_id INTEGER REFERENCES roles(id) ON DELETE RESTRICT`,
+  );
+  await pool.query(
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true`,
+  );
+  await pool.query(
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0`,
+  );
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ`);
+  await pool.query(`UPDATE users SET role_id = $1 WHERE role_id IS NULL`, [adminRoleId]);
+  await pool.query(`ALTER TABLE users ALTER COLUMN role_id SET NOT NULL`).catch(() => {});
 }
 
 export async function initDb(): Promise<void> {
@@ -501,15 +574,58 @@ export async function countUsers(): Promise<number> {
   return Number(rows[0]?.count || 0);
 }
 
+/**
+ * CLI helper: create a user as Administrator, or reset an existing user's
+ * password (which also signs out their existing sessions).
+ */
 export async function saveUser(username: string, passwordHash: string): Promise<User> {
   const { rows } = await pool.query<User>(
-    `INSERT INTO users(username, password_hash)
-     VALUES($1, $2)
+    `INSERT INTO users(username, password_hash, role_id)
+     VALUES($1, $2, (SELECT id FROM roles WHERE key = $3))
      ON CONFLICT (username) DO UPDATE SET
        password_hash = EXCLUDED.password_hash,
+       token_version = users.token_version + 1,
        updated_at = now()
      RETURNING *`,
-    [username, passwordHash],
+    [username, passwordHash, ADMIN_ROLE_KEY],
   );
   return rows[0];
+}
+
+const USER_WITH_ROLE_SQL = `
+  SELECT u.*, r.key AS role_key, r.name AS role_name, r.permissions AS role_permissions
+  FROM users u JOIN roles r ON r.id = u.role_id`;
+
+export async function getUserWithRole(id: number): Promise<UserWithRole | null> {
+  const { rows } = await pool.query<UserWithRole>(`${USER_WITH_ROLE_SQL} WHERE u.id = $1`, [id]);
+  return rows[0] || null;
+}
+
+export async function getUserWithRoleByUsername(username: string): Promise<UserWithRole | null> {
+  const { rows } = await pool.query<UserWithRole>(
+    `${USER_WITH_ROLE_SQL} WHERE lower(u.username) = lower($1)`,
+    [username],
+  );
+  return rows[0] || null;
+}
+
+export async function listUsersWithRoles(): Promise<UserWithRole[]> {
+  const { rows } = await pool.query<UserWithRole>(
+    `${USER_WITH_ROLE_SQL} ORDER BY lower(u.username) ASC`,
+  );
+  return rows;
+}
+
+export async function listRoles(): Promise<Array<RoleRow & { user_count: number }>> {
+  const { rows } = await pool.query<RoleRow & { user_count: number }>(
+    `SELECT r.*, (SELECT count(*)::int FROM users u WHERE u.role_id = r.id) AS user_count
+     FROM roles r
+     ORDER BY r.is_system DESC, r.id ASC`,
+  );
+  return rows;
+}
+
+export async function getRole(id: number): Promise<RoleRow | null> {
+  const { rows } = await pool.query<RoleRow>(`SELECT * FROM roles WHERE id = $1`, [id]);
+  return rows[0] || null;
 }
